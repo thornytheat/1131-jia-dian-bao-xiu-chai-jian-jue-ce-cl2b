@@ -100,6 +100,8 @@ def run(capacity: int | None = None) -> dict:
     posted,pending_stock,warehouse_issues=stock.visible_postings(warehouse[0],decision_day=rules["day"])
     availability,quarantined,_,inventory_events=stock.warehouse_position(rules["part_stock"],posted)
     decisions, reserved=stock.make_plan(candidates.records,availability,allowance,threshold=rules["probable_failure"],distance_limit=rules["radius"])
+    rush_plan=stock.rush_replenishment(candidates.records,availability,reserved,rules["rush_budget"],
+                                       threshold=rules["probable_failure"],distance_limit=rules["radius"])
     stock_review=stock.spending_summary(rules["part_stock"],availability,reserved,quarantined,pending_stock)
     pending=[dict(claim=row["claim"],appliance=row.get("appliance","—"),code="—",part="—",parts_reserved=0,risk=None,cost_yuan=None,reason=row["state"]) for row in sorted(stale,key=lambda row:row["claim"])]
     statements=payments.reconcile(sales.records,decisions)
@@ -113,7 +115,13 @@ def run(capacity: int | None = None) -> dict:
         fitted_review.extend(dict(产品组=family,**block.evidence()) for block in blocks)
         threshold_evidence.extend(dict(产品组=family,**row) for row in options)
     proof=payments.case_signature(statements,{**rules,"cap":allowance},[item[1] for item in (forms,catalogue,repair,invoices,warehouse)])
+    rush_evidence=[{"说明":f"急补额度 {rush_plan['budget']} 件，建议急补 {rush_plan['rush_used']} 件，"
+                          f"预计挽回待料损失 {rush_plan['recovered_loss_yuan']} 元"}]
+    rush_evidence += [{"备件":item["part"],"剩余现货":item["剩余现货"],"急补件数":item["急补件数"],
+                       "覆盖工单":item["覆盖工单"],"挽回损失（元）":item["挽回损失（元）"]} for item in rush_plan["part_plan"]]
+    rush_evidence += rush_plan["selections"] + rush_plan["skipped"] + rush_plan["excluded"]
     return {"metrics":{"已预留备件":sum(reserved.values()),"先拆检工单":sum(item["reason"]=="需要先拆检" for item in decisions),
+                       "急补建议件数":rush_plan["rush_used"],"急补挽回损失（元）":rush_plan["recovered_loss_yuan"],
                        "待查结算行":reconciliation["exceptions"],"通过结算金额（元）":reconciliation["cleared"]/100},
             "columns":{"claim":"保修单","appliance":"报修机型","code":"正规机型","part":"兼容件","parts_reserved":"预留件数",
                        "risk":"无效更换概率","cost_yuan":"估算成本（元）","reason":"处置"},"rows":decisions+pending,
@@ -122,6 +130,7 @@ def run(capacity: int | None = None) -> dict:
                       section("机型映射",f"当日使用 {len(active)} 条有效别名",decode+catalogue_issues),
                       section("返修样本",f"训练 {len(closed_samples.training)}，回放 {len(closed_samples.holdout)}，隔离 {len(closed_samples.excluded)}",[dict(系列=family,成功率=value) for family,value in history.event_rates(closed_samples.training).items()]+history.risk_priors(closed_samples.training)+history.age_ranges(closed_samples.training,closed_samples.holdout)),
                       section("成本拟合",f"共对 {len(scores)} 单做盲估计",scores+fitted_review+threshold_evidence),
-                      section("配件授权",f"班次预留 {sum(reserved.values())} 件，额度 {allowance} 件",decisions+stock_review+inventory_events+warehouse_issues),
+                      section("配件授权",f"班次预留 {sum(reserved.values())} 件，额度 {allowance} 件；急补建议 {rush_plan['rush_used']} 件",decisions+stock_review+inventory_events+warehouse_issues+rush_evidence),
                       section("维修结算",f"隔离 {reconciliation['exceptions']} 条对账差异",statements+[row.evidence() for row in accrual]+vendor_balances)],"audit_id":proof,
-            "policy_replay":threshold_evidence,"vendor_balances":vendor_balances,"stock_review":stock_review}
+            "policy_replay":threshold_evidence,"vendor_balances":vendor_balances,"stock_review":stock_review,
+            "rush_plan":rush_plan}

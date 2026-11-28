@@ -89,6 +89,25 @@ function renderRows() {
     renderTable(byId('rows'), visible, active.columns, openRecord);
 }
 
+function renderRushPlan(snapshot) {
+    const plan = snapshot.rush_plan;
+    const target = byId('rush-plan');
+    if (!plan || !target) return;
+    byId('rush-summary').textContent =
+        `急补额度 ${plan.budget} 件 · 建议急补 ${plan.rush_used} 件 · 预计挽回 ${plan.recovered_loss_yuan} 元`;
+    target.replaceChildren();
+    if (!plan.selections.length) {
+        target.append(named('p', '本班无需急补：缺件工单均无法在额度内凑齐整单或不适用急补', 'empty'));
+        return;
+    }
+    const labels = {
+        claim: '保修单', part: '兼容件', units: '整单用量', '现货抵扣': '现货抵扣',
+        '急补件数': '急补件数', '换件成功率': '换件成功率',
+        '待料损失（元）': '待料损失（元）', '挽回损失（元）': '挽回损失（元）',
+    };
+    target.append(tableFor(plan.selections, Object.keys(labels), labels));
+}
+
 function openRecord(record) {
     selectedRow = record;
     selection = 'record';
@@ -134,6 +153,7 @@ function render(snapshot) {
     byId('export').disabled = false;
     renderMetrics(snapshot.metrics);
     renderRows();
+    renderRushPlan(snapshot);
     renderEvidence();
     const chart = byId('chart');
     chart.replaceChildren();
